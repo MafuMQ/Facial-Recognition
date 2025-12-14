@@ -1,31 +1,59 @@
 # Facial Recognition Comparison Tool
 
-A Python-based application that allows users to compare two face images and determine if they belong to the same person. The application provides a likelihood percentage and visual feedback through an intuitive interface.
+A Python-based application that allows users to compare two face images and determine if they belong to the same person. The application provides a likelihood percentage, gender detection, and age estimation.
 
-**Available in two versions:**
-- 🖥️ **Desktop GUI** (tkinter) - `facial_recognition.py`
+**Available in multiple deployment options:**
+- ☁️ **AWS Serverless** (SAM) - S3 + CloudFront + Lambda - `template.yaml` **[RECOMMENDED]**
 - 🌐 **Web Application** (Flask) - `app.py`
+- 🖥️ **Desktop GUI** (tkinter) - `facial_recognition.py`
 
 ## Features
 
-- 🖼️ **Image Loading**: Easy file upload/selection with drag-and-drop support (web) or file dialog (desktop)
+- 🖼️ **Image Loading**: Easy file upload/selection with drag-and-drop support
 - 🔍 **Face Detection**: Automatic face detection in uploaded images
 - 📊 **Similarity Analysis**: Calculates likelihood percentage of faces being the same person
-- 🖥️ **User-Friendly Interface**: Clean GUI (tkinter) or modern web interface (Flask)
-- ⚡ **Multi-threading**: Non-blocking comparison processing
-- 🌐 **Web Accessibility**: Access from any device with a web browser (Flask version)
+- 👤 **Gender Detection**: Identifies gender with confidence percentage
+- 📅 **Age Estimation**: Estimates age range with confidence percentage
+- ☁️ **Serverless AWS**: Deploy to AWS with S3, CloudFront, and Lambda (no servers to manage)
+- 🌐 **Web Accessibility**: Access from any device with a web browser
 - 📱 **Responsive Design**: Mobile-friendly web interface
+
+## Quick Start - AWS SAM Deployment (Recommended)
+
+Deploy to AWS as a serverless application:
+
+```powershell
+# 1. Build
+.\build.ps1
+
+# 2. Deploy infrastructure
+.\deploy.ps1
+
+# 3. Setup authentication
+.\setup-cognito.ps1
+
+# 4. Upload static files
+.\upload-static.ps1
+```
+
+See [AWS_SAM_DEPLOYMENT.md](AWS_SAM_DEPLOYMENT.md) for complete instructions.
+
+## Quick Start - Local Flask Server
+
+Run locally with Flask:
+
+```bash
+pip install -r requirements.txt
+python app.py
+```
+
+Access at http://localhost:5000
+
+See [DEPLOYMENT_INSTRUCTIONS.md](DEPLOYMENT_INSTRUCTIONS.md) for more details.
 
 ## Screenshots
 
-### Desktop Version (tkinter)
-The desktop application provides a simple interface with:
-- Two image preview panels (Image A and Image B)
-- Load buttons for each image
-- Compare button to analyze similarity
-- Results display with likelihood percentage
-
-### Web Version (Flask)
+### Web Version (AWS/Flask)
 The web application features:
 - Modern, responsive design
 - Drag-and-drop file upload

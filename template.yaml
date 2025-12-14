@@ -1,0 +1,251 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Face Recognition Application with S3, CloudFront, and Lambda
+
+Globals:
+  Function:
+    Timeout: 300
+    MemorySize: 3008  # Max Lambda memory
+    Architectures:
+      - x86_64
+    Environment:
+      Variables:
+        POWERTOOLS_SERVICE_NAME: face-recognition
+        LOG_LEVEL: INFO
+
+Parameters:
+  DomainName:
+    Type: String
+    Default: ''
+    Description: (Optional) Custom domain name for CloudFront distribution
+
+Resources:
+  # S3 Bucket for Frontend Static Files
+  FrontendBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub ${AWS::StackName}-frontend-${AWS::AccountId}
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      CorsConfiguration:
+        CorsRules:
+          - AllowedHeaders:
+              - '*'
+            AllowedMethods:
+              - GET
+              - HEAD
+            AllowedOrigins:
+              - '*'
+            MaxAge: 3600
+
+  # CloudFront Origin Access Control
+  CloudFrontOriginAccessControl:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Name: !Sub ${AWS::StackName}-OAC
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
+
+  # CloudFront Distribution
+  CloudFrontDistribution:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        DefaultRootObject: index.html
+        HttpVersion: http2
+        PriceClass: PriceClass_100
+        Origins:
+          - Id: S3Origin
+            DomainName: !GetAtt FrontendBucket.RegionalDomainName
+            OriginAccessControlId: !Ref CloudFrontOriginAccessControl
+            S3OriginConfig: {}
+        DefaultCacheBehavior:
+          TargetOriginId: S3Origin
+          ViewerProtocolPolicy: redirect-to-https
+          AllowedMethods:
+            - GET
+            - HEAD
+            - OPTIONS
+          CachedMethods:
+            - GET
+            - HEAD
+          Compress: true
+          CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6 # CachingOptimized
+          OriginRequestPolicyId: 88a5eaf4-2fd4-4709-b370-b4c650ea3fcf # CORS-S3Origin
+        CustomErrorResponses:
+          - ErrorCode: 404
+            ResponseCode: 200
+            ResponsePagePath: /index.html
+          - ErrorCode: 403
+            ResponseCode: 200
+            ResponsePagePath: /index.html
+
+  # Bucket Policy to allow CloudFront access
+  FrontendBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref FrontendBucket
+      PolicyDocument:
+        Statement:
+          - Sid: AllowCloudFrontServicePrincipal
+            Effect: Allow
+            Principal:
+              Service: cloudfront.amazonaws.com
+            Action: s3:GetObject
+            Resource: !Sub ${FrontendBucket.Arn}/*
+            Condition:
+              StringEquals:
+                AWS:SourceArn: !Sub arn:aws:cloudfront::${AWS::AccountId}:distribution/${CloudFrontDistribution}
+
+  # S3 Bucket for temporary image uploads
+  UploadBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub ${AWS::StackName}-uploads-${AWS::AccountId}
+      LifecycleConfiguration:
+        Rules:
+          - Id: DeleteOldUploads
+            Status: Enabled
+            ExpirationInDays: 1
+      CorsConfiguration:
+        CorsRules:
+          - AllowedHeaders:
+              - '*'
+            AllowedMethods:
+              - GET
+              - PUT
+              - POST
+              - DELETE
+            AllowedOrigins:
+              - '*'
+            MaxAge: 3600
+
+  # Lambda Layer for dependencies
+  # Commented out due to dlib compilation issues - using container image instead
+  # DependenciesLayer:
+  #   Type: AWS::Serverless::LayerVersion
+  #   Properties:
+  #     LayerName: face-recognition-dependencies
+  #     Description: Dependencies for face recognition (opencv, face_recognition, etc.)
+  #     ContentUri: layers/dependencies/
+  #     CompatibleRuntimes:
+  #       - python3.11
+  #   Metadata:
+  #     BuildMethod: python3.11
+
+  # Model files layer
+  ModelsLayer:
+    Type: AWS::Serverless::LayerVersion
+    Properties:
+      LayerName: face-recognition-models
+      Description: Pre-trained models for gender and age detection
+      ContentUri: layers/models/
+      CompatibleRuntimes:
+        - python3.11
+
+  # Lambda Function for Face Comparison
+  CompareFacesFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub ${AWS::StackName}-CompareFaces
+      PackageType: Image
+      ImageConfig:
+        Command: ["compare_faces.lambda_handler"]
+      Environment:
+        Variables:
+          UPLOAD_BUCKET: !Ref UploadBucket
+      Policies:
+        - S3ReadPolicy:
+            BucketName: !Ref UploadBucket
+        - S3WritePolicy:
+            BucketName: !Ref UploadBucket
+        - Statement:
+          - Effect: Allow
+            Action:
+              - s3:DeleteObject
+            Resource: !Sub arn:aws:s3:::${UploadBucket}/*
+      EphemeralStorage:
+        Size: 2048
+      Events:
+        WarmupSchedule:
+          Type: Schedule
+          Properties:
+            Schedule: rate(5 minutes)
+            Description: Keep Lambda function warm
+            Input: '{"warmup": true}'
+    Metadata:
+      Dockerfile: Dockerfile
+      DockerContext: ./lambda
+      DockerTag: python3.11-v1
+
+  # Lambda Function for uploading images and generating presigned URLs
+  UploadImageFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub ${AWS::StackName}-UploadImage
+      CodeUri: lambda_upload/
+      Handler: upload_image.lambda_handler
+      Runtime: python3.11
+      Timeout: 30
+      MemorySize: 256
+      Environment:
+        Variables:
+          UPLOAD_BUCKET: !Ref UploadBucket
+      Policies:
+        - S3WritePolicy:
+            BucketName: !Ref UploadBucket
+
+Outputs:
+  CloudFrontURL:
+    Description: CloudFront Distribution URL
+    Value: !Sub https://${CloudFrontDistribution.DomainName}
+    Export:
+      Name: !Sub ${AWS::StackName}-CloudFrontURL
+
+  FrontendBucket:
+    Description: S3 Bucket for frontend files
+    Value: !Ref FrontendBucket
+    Export:
+      Name: !Sub ${AWS::StackName}-FrontendBucket
+
+  UploadBucket:
+    Description: S3 Bucket for image uploads
+    Value: !Ref UploadBucket
+    Export:
+      Name: !Sub ${AWS::StackName}-UploadBucket
+
+  CompareFacesFunctionArn:
+    Description: ARN of the CompareFaces Lambda function
+    Value: !GetAtt CompareFacesFunction.Arn
+    Export:
+      Name: !Sub ${AWS::StackName}-CompareFacesFunctionArn
+
+  CompareFacesFunctionName:
+    Description: Name of the CompareFaces Lambda function
+    Value: !Ref CompareFacesFunction
+    Export:
+      Name: !Sub ${AWS::StackName}-CompareFacesFunctionName
+
+  UploadImageFunctionArn:
+    Description: ARN of the UploadImage Lambda function
+    Value: !GetAtt UploadImageFunction.Arn
+    Export:
+      Name: !Sub ${AWS::StackName}-UploadImageFunctionArn
+
+  UploadImageFunctionName:
+    Description: Name of the UploadImage Lambda function
+    Value: !Ref UploadImageFunction
+    Export:
+      Name: !Sub ${AWS::StackName}-UploadImageFunctionName
+
+  CloudFrontDistributionId:
+    Description: CloudFront Distribution ID
+    Value: !Ref CloudFrontDistribution
+    Export:
+      Name: !Sub ${AWS::StackName}-CloudFrontDistributionId
